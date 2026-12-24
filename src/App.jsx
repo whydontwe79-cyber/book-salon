@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   BookOpen,
   Archive,
@@ -12,13 +12,15 @@ import {
   MessageSquare,
   Lock,
 } from 'lucide-react';
+import { supabase } from './supabaseClient';
 
 const INITIAL_ROOMS = [
   {
     id: 'room-demian',
     title: '데미안',
     author: '헤르만 헤세',
-    description: '새는 알에서 나오려고 투쟁한다. 각자의 시선에서 가장 인상 깊었던 구절과 성장의 의미를 나눠봐요.',
+    description:
+      '새는 알에서 나오려고 투쟁한다. 각자의 시선에서 가장 인상 깊었던 구절과 성장의 의미를 나눠봐요.',
     meetingDate: '2026-12-28',
     isArchived: false,
     messages: [
@@ -40,7 +42,8 @@ const INITIAL_ROOMS = [
     id: 'room-fish',
     title: '물고기는 존재하지 않는다',
     author: '룰루 밀러',
-    description: '분류와 질서에 대한 집착, 그리고 그 너머의 희망에 대해 이야기 나눈 방입니다.',
+    description:
+      '분류와 질서에 대한 집착, 그리고 그 너머의 희망에 대해 이야기 나눈 방입니다.',
     meetingDate: '2026-11-20',
     isArchived: true,
     messages: [
@@ -60,6 +63,45 @@ const INITIAL_ROOMS = [
   },
 ];
 
+function formatTime(value) {
+  if (!value) {
+    return new Date().toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function mapRoomRow(row, messages = []) {
+  return {
+    id: row.id,
+    title: row.title,
+    author: row.author || '작자 미상',
+    description: row.description || '함께 읽고 자유롭게 감상을 나누는 공간입니다.',
+    meetingDate: row.meeting_date || new Date().toISOString().split('T')[0],
+    isArchived: Boolean(row.is_archived),
+    createdAt: row.created_at || '',
+    messages,
+  };
+}
+
+function mapMessageRow(row) {
+  return {
+    id: row.id,
+    roomId: row.room_id,
+    sender: row.sender,
+    text: row.text,
+    time: row.time_label || formatTime(row.created_at),
+    createdAt: row.created_at || '',
+  };
+}
+
 export default function App() {
   const [rooms, setRooms] = useState(() => {
     const saved = localStorage.getItem('book_salon_rooms');
@@ -76,11 +118,11 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState('active'); // 'active' | 'archived'
-  const [selectedRoomId, setSelectedRoomId] = useState(() => {
-    return INITIAL_ROOMS[0].id;
-  });
+  const [selectedRoomId, setSelectedRoomId] = useState(() => INITIAL_ROOMS[0].id);
   const [searchQuery, setSearchQuery] = useState('');
   const [messageInput, setMessageInput] = useState('');
+  const [isLoading, setIsLoading] = useState(Boolean(supabase));
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // 새 책방 만들기 모달 상태
   const [showNewRoomModal, setShowNewRoomModal] = useState(false);
@@ -91,13 +133,139 @@ export default function App() {
 
   const messagesEndRef = useRef(null);
 
-  // 데이터 로컬 저장
+  // 로컬 백업 저장
   useEffect(() => {
     localStorage.setItem('book_salon_rooms', JSON.stringify(rooms));
   }, [rooms]);
 
+  // Supabase 초기 데이터 로드 (비어 있으면 초기 방 시드)
+  const loadFromSupabase = useCallback(async () => {
+    if (!supabase) return;
+
+    setIsLoading(true);
+    try {
+      const { data: roomRows, error: roomsError } = await supabase
+        .from('salon_rooms')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (roomsError) throw roomsError;
+
+      const { data: msgRows, error: msgsError } = await supabase
+        .from('salon_messages')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (msgsError) throw msgsError;
+
+      if (!roomRows || roomRows.length === 0) {
+        for (const room of INITIAL_ROOMS) {
+          await supabase.from('salon_rooms').upsert({
+            id: room.id,
+            title: room.title,
+            author: room.author,
+            description: room.description,
+            meeting_date: room.meetingDate,
+            is_archived: room.isArchived,
+          });
+
+          for (const msg of room.messages) {
+            await supabase.from('salon_messages').upsert({
+              id: msg.id,
+              room_id: room.id,
+              sender: msg.sender,
+              text: msg.text,
+              time_label: msg.time,
+            });
+          }
+        }
+        setRooms(INITIAL_ROOMS);
+        return;
+      }
+
+      const groupedMessages = {};
+      for (const row of msgRows || []) {
+        const mapped = mapMessageRow(row);
+        if (!groupedMessages[mapped.roomId]) groupedMessages[mapped.roomId] = [];
+        groupedMessages[mapped.roomId].push(mapped);
+      }
+
+      const hydratedRooms = roomRows.map((row) =>
+        mapRoomRow(row, groupedMessages[row.id] || [])
+      );
+
+      setRooms(hydratedRooms);
+      setSelectedRoomId((prev) => {
+        if (hydratedRooms.some((r) => r.id === prev)) return prev;
+        return hydratedRooms[0]?.id || '';
+      });
+    } catch (err) {
+      console.error('Supabase 초기 로드 실패:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFromSupabase();
+  }, [loadFromSupabase]);
+
+  // Realtime 구독 (방 생성/수정, 메시지 추가)
+  useEffect(() => {
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel('book-salon-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'salon_rooms' },
+        (payload) => {
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const incoming = payload.new;
+            setRooms((prev) => {
+              const exists = prev.some((r) => r.id === incoming.id);
+              if (!exists) {
+                return [mapRoomRow(incoming, []), ...prev];
+              }
+              return prev.map((r) =>
+                r.id === incoming.id
+                  ? mapRoomRow(incoming, r.messages || [])
+                  : r
+              );
+            });
+          } else if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (!deletedId) return;
+            setRooms((prev) => prev.filter((r) => r.id !== deletedId));
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'salon_messages' },
+        (payload) => {
+          const mapped = mapMessageRow(payload.new);
+          setRooms((prev) =>
+            prev.map((room) => {
+              if (room.id !== mapped.roomId) return room;
+              if (room.messages.some((m) => m.id === mapped.id)) return room;
+              return { ...room, messages: [...room.messages, mapped] };
+            })
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
   // 현재 선택된 방
-  const selectedRoom = rooms.find((r) => r.id === selectedRoomId) || rooms[0];
+  const selectedRoom =
+    rooms.find((r) => r.id === selectedRoomId) ||
+    rooms.find((r) => (activeTab === 'active' ? !r.isArchived : r.isArchived)) ||
+    rooms[0];
 
   // 메시지 스크롤 하단 고정
   useEffect(() => {
@@ -122,70 +290,142 @@ export default function App() {
     setShowNicknameModal(false);
   };
 
-  const handleCreateRoom = (e) => {
+  const handleCreateRoom = async (e) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || isSubmitting) return;
+
+    setIsSubmitting(true);
+    const roomId = `room-${Date.now()}`;
+    const welcomeId = `msg-${Date.now()}`;
+    const timeLabel = formatTime();
+    const meetingDate = newDate || new Date().toISOString().split('T')[0];
 
     const newRoom = {
-      id: `room-${Date.now()}`,
+      id: roomId,
       title: newTitle.trim(),
       author: newAuthor.trim() || '작자 미상',
-      description: newDescription.trim() || '함께 읽고 자유롭게 감상을 나누는 공간입니다.',
-      meetingDate: newDate || new Date().toISOString().split('T')[0],
+      description:
+        newDescription.trim() || '함께 읽고 자유롭게 감상을 나누는 공간입니다.',
+      meetingDate,
       isArchived: false,
       messages: [
         {
-          id: `msg-${Date.now()}`,
+          id: welcomeId,
           sender: '안내',
           text: `《${newTitle.trim()}》 책방이 열렸습니다. 편하게 첫인사를 남겨주세요!`,
-          time: new Date().toLocaleTimeString('ko-KR', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
+          time: timeLabel,
         },
       ],
     };
 
-    setRooms((prev) => [newRoom, ...prev]);
-    setActiveTab('active');
-    setSelectedRoomId(newRoom.id);
-    setNewTitle('');
-    setNewAuthor('');
-    setNewDescription('');
-    setNewDate('');
-    setShowNewRoomModal(false);
+    try {
+      if (supabase) {
+        const { error: roomError } = await supabase.from('salon_rooms').insert({
+          id: newRoom.id,
+          title: newRoom.title,
+          author: newRoom.author,
+          description: newRoom.description,
+          meeting_date: newRoom.meetingDate,
+          is_archived: false,
+        });
+        if (roomError) throw roomError;
+
+        const { error: msgError } = await supabase.from('salon_messages').insert({
+          id: welcomeId,
+          room_id: newRoom.id,
+          sender: '안내',
+          text: newRoom.messages[0].text,
+          time_label: timeLabel,
+        });
+        if (msgError) throw msgError;
+      }
+
+      setRooms((prev) => {
+        if (prev.some((r) => r.id === newRoom.id)) return prev;
+        return [newRoom, ...prev];
+      });
+      setActiveTab('active');
+      setSelectedRoomId(newRoom.id);
+      setNewTitle('');
+      setNewAuthor('');
+      setNewDescription('');
+      setNewDate('');
+      setShowNewRoomModal(false);
+    } catch (err) {
+      console.error('책방 생성 실패:', err);
+      alert('책방을 저장하지 못했습니다. Supabase 테이블과 정책을 확인해 주세요.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSendMessage = (e) => {
+  const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (!messageInput.trim() || !selectedRoom || selectedRoom.isArchived) return;
+    if (!messageInput.trim() || !selectedRoom || selectedRoom.isArchived || isSubmitting) {
+      return;
+    }
 
+    setIsSubmitting(true);
+    const trimmedText = messageInput.trim();
+    const timeLabel = formatTime();
     const newMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       sender: nickname || '익명',
-      text: messageInput.trim(),
-      time: new Date().toLocaleTimeString('ko-KR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
+      text: trimmedText,
+      time: timeLabel,
     };
 
-    setRooms((prev) =>
-      prev.map((room) =>
-        room.id === selectedRoom.id
-          ? { ...room, messages: [...room.messages, newMessage] }
-          : room
-      )
-    );
-    setMessageInput('');
+    try {
+      if (supabase) {
+        const { error } = await supabase.from('salon_messages').insert({
+          id: newMessage.id,
+          room_id: selectedRoom.id,
+          sender: newMessage.sender,
+          text: newMessage.text,
+          time_label: newMessage.time,
+        });
+        if (error) throw error;
+      }
+
+      setRooms((prev) =>
+        prev.map((room) => {
+          if (room.id !== selectedRoom.id) return room;
+          if (room.messages.some((m) => m.id === newMessage.id)) return room;
+          return { ...room, messages: [...room.messages, newMessage] };
+        })
+      );
+      setMessageInput('');
+    } catch (err) {
+      console.error('메시지 전송 실패:', err);
+      alert('메시지 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleToggleArchive = (roomId) => {
-    setRooms((prev) =>
-      prev.map((room) =>
-        room.id === roomId ? { ...room, isArchived: !room.isArchived } : room
-      )
-    );
+  const handleToggleArchive = async (roomId) => {
+    const target = rooms.find((r) => r.id === roomId);
+    if (!target) return;
+    const nextArchived = !target.isArchived;
+
+    try {
+      if (supabase) {
+        const { error } = await supabase
+          .from('salon_rooms')
+          .update({ is_archived: nextArchived })
+          .eq('id', roomId);
+        if (error) throw error;
+      }
+
+      setRooms((prev) =>
+        prev.map((room) =>
+          room.id === roomId ? { ...room, isArchived: nextArchived } : room
+        )
+      );
+    } catch (err) {
+      console.error('보관 상태 변경 실패:', err);
+      alert('보관 상태를 변경하지 못했습니다.');
+    }
   };
 
   return (
@@ -254,9 +494,15 @@ export default function App() {
 
         {/* 책방 목록 */}
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {filteredRooms.length === 0 ? (
+          {isLoading ? (
             <p className="text-center text-xs text-[#8C7A68] py-8">
-              {activeTab === 'active' ? '진행 중인 책방이 없습니다.' : '보관된 책방이 없습니다.'}
+              책방을 불러오는 중...
+            </p>
+          ) : filteredRooms.length === 0 ? (
+            <p className="text-center text-xs text-[#8C7A68] py-8">
+              {activeTab === 'active'
+                ? '진행 중인 책방이 없습니다.'
+                : '보관된 책방이 없습니다.'}
             </p>
           ) : (
             filteredRooms.map((room) => (
@@ -300,7 +546,9 @@ export default function App() {
               <User className="w-4 h-4" />
             </div>
             <div className="overflow-hidden">
-              <p className="text-xs font-semibold truncate">{nickname || '닉네임 설정'}</p>
+              <p className="text-xs font-semibold truncate">
+                {nickname || '닉네임 설정'}
+              </p>
               <p className="text-[11px] text-[#7B6B5B]">클릭해서 변경</p>
             </div>
           </button>
@@ -315,15 +563,21 @@ export default function App() {
             <header className="px-6 py-4 border-b border-[#E5DBD0] bg-[#FAF7F2] flex items-start justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-xl font-bold text-[#2E2620]">{selectedRoom.title}</h2>
-                  <span className="text-sm text-[#7B6B5B]">· {selectedRoom.author}</span>
+                  <h2 className="text-xl font-bold text-[#2E2620]">
+                    {selectedRoom.title}
+                  </h2>
+                  <span className="text-sm text-[#7B6B5B]">
+                    · {selectedRoom.author}
+                  </span>
                   {selectedRoom.isArchived && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#E5DBD0] text-[#5C4E41] font-medium">
                       보관됨
                     </span>
                   )}
                 </div>
-                <p className="text-sm text-[#6D5D4E] mt-1">{selectedRoom.description}</p>
+                <p className="text-sm text-[#6D5D4E] mt-1">
+                  {selectedRoom.description}
+                </p>
               </div>
               <button
                 onClick={() => handleToggleArchive(selectedRoom.id)}
@@ -347,7 +601,8 @@ export default function App() {
             {selectedRoom.isArchived && (
               <div className="px-6 py-2.5 bg-[#EFE9E1] border-b border-[#DFD5C7] text-xs text-[#5C4E41] flex items-center gap-2">
                 <Lock className="w-3.5 h-3.5" />
-                이 책방은 보관된 읽기 전용 상태입니다. 지난 대화를 언제든 열람할 수 있으며, 다시 열기를 누르면 대화를 이어갈 수 있습니다.
+                이 책방은 보관된 읽기 전용 상태입니다. 지난 대화를 언제든 열람할 수
+                있으며, 다시 열기를 누르면 대화를 이어갈 수 있습니다.
               </div>
             )}
 
@@ -372,8 +627,14 @@ export default function App() {
                     key={msg.id}
                     className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                   >
-                    <span className="text-xs text-[#7B6B5B] mb-1 px-1">{msg.sender}</span>
-                    <div className={`flex items-end gap-2 max-w-[70%] ${isMine ? 'flex-row-reverse' : ''}`}>
+                    <span className="text-xs text-[#7B6B5B] mb-1 px-1">
+                      {msg.sender}
+                    </span>
+                    <div
+                      className={`flex items-end gap-2 max-w-[70%] ${
+                        isMine ? 'flex-row-reverse' : ''
+                      }`}
+                    >
                       <div
                         className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
                           isMine
@@ -383,7 +644,9 @@ export default function App() {
                       >
                         {msg.text}
                       </div>
-                      <span className="text-[11px] text-[#9A8A78] shrink-0">{msg.time}</span>
+                      <span className="text-[11px] text-[#9A8A78] shrink-0">
+                        {msg.time}
+                      </span>
                     </div>
                   </div>
                 );
@@ -401,7 +664,7 @@ export default function App() {
                   type="text"
                   value={messageInput}
                   onChange={(e) => setMessageInput(e.target.value)}
-                  disabled={selectedRoom.isArchived}
+                  disabled={selectedRoom.isArchived || isSubmitting}
                   placeholder={
                     selectedRoom.isArchived
                       ? '보관된 책방에서는 메시지를 보낼 수 없습니다.'
@@ -411,7 +674,9 @@ export default function App() {
                 />
                 <button
                   type="submit"
-                  disabled={selectedRoom.isArchived || !messageInput.trim()}
+                  disabled={
+                    selectedRoom.isArchived || !messageInput.trim() || isSubmitting
+                  }
                   className="p-2.5 rounded-xl bg-[#6B4F3A] text-white hover:bg-[#573F2E] disabled:opacity-40 transition"
                 >
                   <Send className="w-4 h-4" />
@@ -532,7 +797,8 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg text-sm bg-[#6B4F3A] text-white font-semibold hover:bg-[#573F2E]"
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg text-sm bg-[#6B4F3A] text-white font-semibold hover:bg-[#573F2E] disabled:opacity-50"
               >
                 책방 열기
               </button>
