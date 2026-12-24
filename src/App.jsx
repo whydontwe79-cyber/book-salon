@@ -11,6 +11,7 @@ import {
   Calendar,
   MessageSquare,
   Lock,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -96,7 +97,7 @@ function mapMessageRow(row) {
     id: row.id,
     roomId: row.room_id,
     sender: row.sender,
-    text: row.text,
+    text: row.content ?? row.text ?? '',
     time: row.time_label || formatTime(row.created_at),
     createdAt: row.created_at || '',
   };
@@ -130,6 +131,10 @@ export default function App() {
   const [newAuthor, setNewAuthor] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newDate, setNewDate] = useState('');
+
+  // 책방 삭제 확인 모달 상태
+  const [roomToDelete, setRoomToDelete] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const messagesEndRef = useRef(null);
 
@@ -174,7 +179,7 @@ export default function App() {
               id: msg.id,
               room_id: room.id,
               sender: msg.sender,
-              text: msg.text,
+              content: msg.text,
               time_label: msg.time,
             });
           }
@@ -210,7 +215,7 @@ export default function App() {
     loadFromSupabase();
   }, [loadFromSupabase]);
 
-  // Realtime 구독 (방 생성/수정, 메시지 추가)
+  // Realtime 구독 (방 생성/수정/삭제, 메시지 추가)
   useEffect(() => {
     if (!supabase) return;
 
@@ -236,7 +241,14 @@ export default function App() {
           } else if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (!deletedId) return;
-            setRooms((prev) => prev.filter((r) => r.id !== deletedId));
+            setRooms((prev) => {
+              const remaining = prev.filter((r) => r.id !== deletedId);
+              setSelectedRoomId((curr) => {
+                if (curr !== deletedId) return curr;
+                return remaining[0]?.id || '';
+              });
+              return remaining;
+            });
           }
         }
       )
@@ -299,6 +311,7 @@ export default function App() {
     const welcomeId = `msg-${Date.now()}`;
     const timeLabel = formatTime();
     const meetingDate = newDate || new Date().toISOString().split('T')[0];
+    const welcomeText = `《${newTitle.trim()}》 책방이 열렸습니다. 편하게 첫인사를 남겨주세요!`;
 
     const newRoom = {
       id: roomId,
@@ -312,7 +325,7 @@ export default function App() {
         {
           id: welcomeId,
           sender: '안내',
-          text: `《${newTitle.trim()}》 책방이 열렸습니다. 편하게 첫인사를 남겨주세요!`,
+          text: welcomeText,
           time: timeLabel,
         },
       ],
@@ -334,7 +347,7 @@ export default function App() {
           id: welcomeId,
           room_id: newRoom.id,
           sender: '안내',
-          text: newRoom.messages[0].text,
+          content: welcomeText,
           time_label: timeLabel,
         });
         if (msgError) throw msgError;
@@ -381,7 +394,7 @@ export default function App() {
           id: newMessage.id,
           room_id: selectedRoom.id,
           sender: newMessage.sender,
-          text: newMessage.text,
+          content: newMessage.text,
           time_label: newMessage.time,
         });
         if (error) throw error;
@@ -425,6 +438,39 @@ export default function App() {
     } catch (err) {
       console.error('보관 상태 변경 실패:', err);
       alert('보관 상태를 변경하지 못했습니다.');
+    }
+  };
+
+  const handleDeleteRoom = async (roomId) => {
+    if (!roomId || isDeleting) return;
+
+    setIsDeleting(true);
+    try {
+      if (supabase) {
+        const { error } = await supabase
+          .from('salon_rooms')
+          .delete()
+          .eq('id', roomId);
+        if (error) throw error;
+      }
+
+      setRooms((prev) => {
+        const remaining = prev.filter((r) => r.id !== roomId);
+        if (selectedRoomId === roomId) {
+          const nextRoom =
+            remaining.find((r) =>
+              activeTab === 'active' ? !r.isArchived : r.isArchived
+            ) || remaining[0];
+          setSelectedRoomId(nextRoom?.id || '');
+        }
+        return remaining;
+      });
+      setRoomToDelete(null);
+    } catch (err) {
+      console.error('책방 삭제 실패:', err);
+      alert('책방을 삭제하지 못했습니다. Supabase 권한(RLS)을 확인해 주세요.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -579,22 +625,34 @@ export default function App() {
                   {selectedRoom.description}
                 </p>
               </div>
-              <button
-                onClick={() => handleToggleArchive(selectedRoom.id)}
-                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#CBBBA6] text-[#4A3B2F] hover:bg-[#EFE9E1] transition"
-              >
-                {selectedRoom.isArchived ? (
-                  <>
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    다시 열기
-                  </>
-                ) : (
-                  <>
-                    <Archive className="w-3.5 h-3.5" />
-                    보관하기
-                  </>
-                )}
-              </button>
+              <div className="shrink-0 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleArchive(selectedRoom.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#CBBBA6] text-[#4A3B2F] hover:bg-[#EFE9E1] transition"
+                >
+                  {selectedRoom.isArchived ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      다시 열기
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5" />
+                      보관하기
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomToDelete(selectedRoom)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#D8B4AE] text-[#8E3B32] hover:bg-[#F7E8E6] transition"
+                  title="책방 삭제"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  삭제
+                </button>
+              </div>
             </header>
 
             {/* 보관 안내 배너 */}
@@ -731,81 +789,3 @@ export default function App() {
               <h3 className="text-lg font-bold text-[#2E2620]">새 책방 만들기</h3>
               <button
                 type="button"
-                onClick={() => setShowNewRoomModal(false)}
-                className="text-[#7B6B5B] hover:text-[#2E2620]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
-                  책 제목 *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="예: 채식주의자"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
-                  저자
-                </label>
-                <input
-                  type="text"
-                  value={newAuthor}
-                  onChange={(e) => setNewAuthor(e.target.value)}
-                  placeholder="예: 한강"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
-                  모임 날짜
-                </label>
-                <input
-                  type="date"
-                  value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
-                  발제문 / 책 소개
-                </label>
-                <textarea
-                  rows={3}
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="함께 이야기 나누고 싶은 질문이나 소개를 적어주세요."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] resize-none"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 mt-5">
-              <button
-                type="button"
-                onClick={() => setShowNewRoomModal(false)}
-                className="px-4 py-2 rounded-lg text-sm border border-[#DFD5C7] text-[#5C4E41] hover:bg-[#EFE9E1]"
-              >
-                취소
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg text-sm bg-[#6B4F3A] text-white font-semibold hover:bg-[#573F2E] disabled:opacity-50"
-              >
-                책방 열기
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
