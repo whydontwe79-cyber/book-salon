@@ -789,3 +789,112 @@ export default function App() {
               <h3 className="text-lg font-bold text-[#2E2620]">새 책방 만들기</h3>
               <button
                 type="button"
+                onClick={() => setShowNewRoomModal(false)}
+                className="text-[#7B6B5B] hover:text-[#2E2620]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  책 제목 *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="예: 채식주의자"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  저자
+                </label>
+                <input
+                  type="text"
+                  value={newAuthor}
+                  onChange={(e) => setNewAuthor(e.target.value)}
+                  placeholder="예: 한강"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  모임 날짜
+                </label>
+                <input
+                  type="date"
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  발제문 / 책 소개
+                </label>
+                <textarea
+                  rows={3}
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="함께 이야기 나누고 싶은 질문이나 소개를 적어주세요."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] resize-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => setShowNewRoomModal(false)}
+                className="px-4 py-2 rounded-lg text-sm border border-[#DFD5C7] text-[#5C4E41] hover:bg-[#EFE9E1]"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg text-sm bg-[#6B4F3A] text-white font-semibold hover:bg-[#573F2E] disabled:opacity-50"
+              >
+                책방 열기
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 책방 삭제 확인 모달 */}
+      {roomToDelete && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#FAF7F2] border border-[#DFD5C7] rounded-2xl p-6 w-full max-w-sm shadow-xl">
+            <h3 className="text-lg font-bold text-[#2E2620]">책방 삭제</h3>
+            <p className="text-xs text-[#6D5D4E] mt-2 leading-relaxed">
+              《{roomToDelete.title}》 책방과 안의 대화 내용이 모두 삭제됩니다.
+              되돌릴 수 없습니다.
+            </p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setRoomToDelete(null)}
+                className="px-4 py-2 rounded-lg text-sm border border-[#DFD5C7] text-[#5C4E41] hover:bg-[#EFE9E1]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => handleDeleteRoom(roomToDelete.id)}
+                className="px-4 py-2 rounded-lg text-sm bg-[#8E3B32] text-white font-semibold hover:bg-[#732E27] disabled:opacity-50"
+              >
+                {isDeleting ? '삭제 중...' : '삭제하기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
