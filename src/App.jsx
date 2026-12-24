@@ -1,0 +1,545 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  BookOpen,
+  Archive,
+  Plus,
+  Search,
+  Send,
+  RotateCcw,
+  User,
+  X,
+  Calendar,
+  MessageSquare,
+  Lock,
+} from 'lucide-react';
+
+const INITIAL_ROOMS = [
+  {
+    id: 'room-demian',
+    title: '데미안',
+    author: '헤르만 헤세',
+    description: '새는 알에서 나오려고 투쟁한다. 각자의 시선에서 가장 인상 깊었던 구절과 성장의 의미를 나눠봐요.',
+    meetingDate: '2026-12-28',
+    isArchived: false,
+    messages: [
+      {
+        id: 'm1',
+        sender: '서연',
+        text: '이번 모임 책 데미안 다시 읽는데 어릴 때랑 느낌이 완전히 다르네요.',
+        time: '오후 8:12',
+      },
+      {
+        id: 'm2',
+        sender: '민지',
+        text: '맞아요! 크로머 이야기 부분에서 싱클레어의 심리가 너무 생생하게 다가왔어요.',
+        time: '오후 8:15',
+      },
+    ],
+  },
+  {
+    id: 'room-fish',
+    title: '물고기는 존재하지 않는다',
+    author: '룰루 밀러',
+    description: '분류와 질서에 대한 집착, 그리고 그 너머의 희망에 대해 이야기 나눈 방입니다.',
+    meetingDate: '2026-11-20',
+    isArchived: true,
+    messages: [
+      {
+        id: 'm3',
+        sender: '지훈',
+        text: '후반부 반전이 정말 충격적이었어요. 과학적 사실과 믿음에 대해 오래 생각하게 되네요.',
+        time: '오후 9:04',
+      },
+      {
+        id: 'm4',
+        sender: '서연',
+        text: '좋은 대화 감사했습니다! 이 방은 오늘로 보관해 둘게요.',
+        time: '오후 9:40',
+      },
+    ],
+  },
+];
+
+export default function App() {
+  const [rooms, setRooms] = useState(() => {
+    const saved = localStorage.getItem('book_salon_rooms');
+    return saved ? JSON.parse(saved) : INITIAL_ROOMS;
+  });
+
+  const [nickname, setNickname] = useState(() => {
+    return localStorage.getItem('book_salon_nickname') || '';
+  });
+
+  const [tempNickname, setTempNickname] = useState('');
+  const [showNicknameModal, setShowNicknameModal] = useState(() => {
+    return !localStorage.getItem('book_salon_nickname');
+  });
+
+  const [activeTab, setActiveTab] = useState('active'); // 'active' | 'archived'
+  const [selectedRoomId, setSelectedRoomId] = useState(() => {
+    return INITIAL_ROOMS[0].id;
+  });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [messageInput, setMessageInput] = useState('');
+
+  // 새 책방 만들기 모달 상태
+  const [showNewRoomModal, setShowNewRoomModal] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newAuthor, setNewAuthor] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newDate, setNewDate] = useState('');
+
+  const messagesEndRef = useRef(null);
+
+  // 데이터 로컬 저장
+  useEffect(() => {
+    localStorage.setItem('book_salon_rooms', JSON.stringify(rooms));
+  }, [rooms]);
+
+  // 현재 선택된 방
+  const selectedRoom = rooms.find((r) => r.id === selectedRoomId) || rooms[0];
+
+  // 메시지 스크롤 하단 고정
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [selectedRoom?.messages?.length, selectedRoomId]);
+
+  // 탭 + 검색 필터링
+  const filteredRooms = rooms.filter((room) => {
+    const matchesTab = activeTab === 'active' ? !room.isArchived : room.isArchived;
+    const matchesSearch =
+      room.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      room.author.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesTab && matchesSearch;
+  });
+
+  const handleSaveNickname = (e) => {
+    e.preventDefault();
+    const trimmed = tempNickname.trim();
+    if (!trimmed) return;
+    setNickname(trimmed);
+    localStorage.setItem('book_salon_nickname', trimmed);
+    setShowNicknameModal(false);
+  };
+
+  const handleCreateRoom = (e) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+
+    const newRoom = {
+      id: `room-${Date.now()}`,
+      title: newTitle.trim(),
+      author: newAuthor.trim() || '작자 미상',
+      description: newDescription.trim() || '함께 읽고 자유롭게 감상을 나누는 공간입니다.',
+      meetingDate: newDate || new Date().toISOString().split('T')[0],
+      isArchived: false,
+      messages: [
+        {
+          id: `msg-${Date.now()}`,
+          sender: '안내',
+          text: `《${newTitle.trim()}》 책방이 열렸습니다. 편하게 첫인사를 남겨주세요!`,
+          time: new Date().toLocaleTimeString('ko-KR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        },
+      ],
+    };
+
+    setRooms((prev) => [newRoom, ...prev]);
+    setActiveTab('active');
+    setSelectedRoomId(newRoom.id);
+    setNewTitle('');
+    setNewAuthor('');
+    setNewDescription('');
+    setNewDate('');
+    setShowNewRoomModal(false);
+  };
+
+  const handleSendMessage = (e) => {
+    e.preventDefault();
+    if (!messageInput.trim() || !selectedRoom || selectedRoom.isArchived) return;
+
+    const newMessage = {
+      id: `msg-${Date.now()}`,
+      sender: nickname || '익명',
+      text: messageInput.trim(),
+      time: new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+
+    setRooms((prev) =>
+      prev.map((room) =>
+        room.id === selectedRoom.id
+          ? { ...room, messages: [...room.messages, newMessage] }
+          : room
+      )
+    );
+    setMessageInput('');
+  };
+
+  const handleToggleArchive = (roomId) => {
+    setRooms((prev) =>
+      prev.map((room) =>
+        room.id === roomId ? { ...room, isArchived: !room.isArchived } : room
+      )
+    );
+  };
+
+  return (
+    <div className="flex h-screen bg-[#F7F3EE] text-[#2E2620] font-sans">
+      {/* 사이드바 */}
+      <aside className="w-80 bg-[#EFE9E1] border-r border-[#DFD5C7] flex flex-col">
+        {/* 브랜드 헤더 */}
+        <div className="p-5 border-b border-[#DFD5C7] flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-[#6B4F3A] text-[#FAF7F2] flex items-center justify-center">
+              <BookOpen className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-[#2E2620]">북살롱</h1>
+              <p className="text-xs text-[#7B6B5B]">우리들의 작은 책방</p>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowNewRoomModal(true)}
+            className="p-2 rounded-lg bg-[#6B4F3A] text-white hover:bg-[#573F2E] transition"
+            title="새 책방 만들기"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 검색창 */}
+        <div className="p-3 border-b border-[#DFD5C7]">
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#8C7A68] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="책 제목 또는 저자 검색..."
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[#FAF7F2] border border-[#DFD5C7] focus:outline-none focus:border-[#6B4F3A]"
+            />
+          </div>
+        </div>
+
+        {/* 탭: 진행 중 / 보관됨 */}
+        <div className="grid grid-cols-2 p-2 gap-1 border-b border-[#DFD5C7]">
+          <button
+            onClick={() => setActiveTab('active')}
+            className={`py-2 text-xs font-semibold rounded-md transition flex items-center justify-center gap-1.5 ${
+              activeTab === 'active'
+                ? 'bg-[#6B4F3A] text-white'
+                : 'text-[#6D5D4E] hover:bg-[#E5DBD0]'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            진행 중
+          </button>
+          <button
+            onClick={() => setActiveTab('archived')}
+            className={`py-2 text-xs font-semibold rounded-md transition flex items-center justify-center gap-1.5 ${
+              activeTab === 'archived'
+                ? 'bg-[#6B4F3A] text-white'
+                : 'text-[#6D5D4E] hover:bg-[#E5DBD0]'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5" />
+            보관됨
+          </button>
+        </div>
+
+        {/* 책방 목록 */}
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {filteredRooms.length === 0 ? (
+            <p className="text-center text-xs text-[#8C7A68] py-8">
+              {activeTab === 'active' ? '진행 중인 책방이 없습니다.' : '보관된 책방이 없습니다.'}
+            </p>
+          ) : (
+            filteredRooms.map((room) => (
+              <button
+                key={room.id}
+                onClick={() => setSelectedRoomId(room.id)}
+                className={`w-full text-left p-3 rounded-lg transition ${
+                  selectedRoom?.id === room.id
+                    ? 'bg-[#FAF7F2] border border-[#CBBBA6] shadow-xs'
+                    : 'hover:bg-[#E7DED3]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm text-[#2E2620] truncate">
+                    {room.title}
+                  </span>
+                  {room.isArchived && (
+                    <Lock className="w-3 h-3 text-[#8C7A68] shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-[#7B6B5B] mt-0.5 truncate">{room.author}</p>
+                <p className="text-[11px] text-[#9A8A78] mt-1 flex items-center gap-1">
+                  <Calendar className="w-3 h-3" />
+                  {room.meetingDate}
+                </p>
+              </button>
+            ))
+          )}
+        </div>
+
+        {/* 하단 프로필 버튼 */}
+        <div className="p-3 border-t border-[#DFD5C7]">
+          <button
+            onClick={() => {
+              setTempNickname(nickname);
+              setShowNicknameModal(true);
+            }}
+            className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-[#E5DBD0] transition text-left"
+          >
+            <div className="w-8 h-8 rounded-full bg-[#CBBBA6] text-[#2E2620] flex items-center justify-center">
+              <User className="w-4 h-4" />
+            </div>
+            <div className="overflow-hidden">
+              <p className="text-xs font-semibold truncate">{nickname || '닉네임 설정'}</p>
+              <p className="text-[11px] text-[#7B6B5B]">클릭해서 변경</p>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      {/* 메인 채팅 영역 */}
+      <main className="flex-1 flex flex-col bg-[#FAF7F2]">
+        {selectedRoom ? (
+          <>
+            {/* 책방 헤더 */}
+            <header className="px-6 py-4 border-b border-[#E5DBD0] bg-[#FAF7F2] flex items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xl font-bold text-[#2E2620]">{selectedRoom.title}</h2>
+                  <span className="text-sm text-[#7B6B5B]">· {selectedRoom.author}</span>
+                  {selectedRoom.isArchived && (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-[#E5DBD0] text-[#5C4E41] font-medium">
+                      보관됨
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-[#6D5D4E] mt-1">{selectedRoom.description}</p>
+              </div>
+              <button
+                onClick={() => handleToggleArchive(selectedRoom.id)}
+                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#CBBBA6] text-[#4A3B2F] hover:bg-[#EFE9E1] transition"
+              >
+                {selectedRoom.isArchived ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    다시 열기
+                  </>
+                ) : (
+                  <>
+                    <Archive className="w-3.5 h-3.5" />
+                    보관하기
+                  </>
+                )}
+              </button>
+            </header>
+
+            {/* 보관 안내 배너 */}
+            {selectedRoom.isArchived && (
+              <div className="px-6 py-2.5 bg-[#EFE9E1] border-b border-[#DFD5C7] text-xs text-[#5C4E41] flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5" />
+                이 책방은 보관된 읽기 전용 상태입니다. 지난 대화를 언제든 열람할 수 있으며, 다시 열기를 누르면 대화를 이어갈 수 있습니다.
+              </div>
+            )}
+
+            {/* 메시지 목록 */}
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+              {selectedRoom.messages.map((msg) => {
+                const isMine = msg.sender === nickname;
+                const isSystem = msg.sender === '안내';
+
+                if (isSystem) {
+                  return (
+                    <div key={msg.id} className="text-center my-2">
+                      <span className="inline-block text-xs px-3 py-1 rounded-full bg-[#EFE9E1] text-[#6D5D4E]">
+                        {msg.text}
+                      </span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                  >
+                    <span className="text-xs text-[#7B6B5B] mb-1 px-1">{msg.sender}</span>
+                    <div className={`flex items-end gap-2 max-w-[70%] ${isMine ? 'flex-row-reverse' : ''}`}>
+                      <div
+                        className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                          isMine
+                            ? 'bg-[#6B4F3A] text-white rounded-tr-sm'
+                            : 'bg-[#EFE9E1] text-[#2E2620] rounded-tl-sm'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                      <span className="text-[11px] text-[#9A8A78] shrink-0">{msg.time}</span>
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* 메시지 입력창 */}
+            <form
+              onSubmit={handleSendMessage}
+              className="p-4 border-t border-[#E5DBD0] bg-[#FAF7F2]"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={messageInput}
+                  onChange={(e) => setMessageInput(e.target.value)}
+                  disabled={selectedRoom.isArchived}
+                  placeholder={
+                    selectedRoom.isArchived
+                      ? '보관된 책방에서는 메시지를 보낼 수 없습니다.'
+                      : '책에 대한 생각이나 인상 깊은 구절을 나눠보세요...'
+                  }
+                  className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] disabled:bg-[#EFE9E1] disabled:text-[#8C7A68]"
+                />
+                <button
+                  type="submit"
+                  disabled={selectedRoom.isArchived || !messageInput.trim()}
+                  className="p-2.5 rounded-xl bg-[#6B4F3A] text-white hover:bg-[#573F2E] disabled:opacity-40 transition"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </form>
+          </>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-[#8C7A68] text-sm">
+            왼쪽에서 책방을 선택하거나 새 책방을 만들어 주세요.
+          </div>
+        )}
+      </main>
+
+      {/* 닉네임 설정 모달 */}
+      {showNicknameModal && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <form
+            onSubmit={handleSaveNickname}
+            className="bg-[#FAF7F2] border border-[#DFD5C7] rounded-2xl p-6 w-full max-w-sm shadow-xl"
+          >
+            <h3 className="text-lg font-bold text-[#2E2620]">북살롱 입장</h3>
+            <p className="text-xs text-[#7B6B5B] mt-1">
+              채팅에서 사용할 닉네임을 입력해 주세요.
+            </p>
+            <input
+              type="text"
+              value={tempNickname}
+              onChange={(e) => setTempNickname(e.target.value)}
+              placeholder="예: 서연, 민지"
+              autoFocus
+              className="w-full mt-4 px-3.5 py-2.5 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+            />
+            <button
+              type="submit"
+              className="w-full mt-4 py-2.5 rounded-lg bg-[#6B4F3A] text-white text-sm font-semibold hover:bg-[#573F2E] transition"
+            >
+              시작하기
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* 새 책방 만들기 모달 */}
+      {showNewRoomModal && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <form
+            onSubmit={handleCreateRoom}
+            className="bg-[#FAF7F2] border border-[#DFD5C7] rounded-2xl p-6 w-full max-w-md shadow-xl"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-[#2E2620]">새 책방 만들기</h3>
+              <button
+                type="button"
+                onClick={() => setShowNewRoomModal(false)}
+                className="text-[#7B6B5B] hover:text-[#2E2620]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  책 제목 *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="예: 채식주의자"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  저자
+                </label>
+                <input
+                  type="text"
+                  value={newAuthor}
+                  onChange={(e) => setNewAuthor(e.target.value)}
+                  placeholder="예: 한강"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  모임 날짜
+                </label>
+                <input
+                  type="date"
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3B2F] mb-1">
+                  발제문 / 책 소개
+                </label>
+                <textarea
+                  rows={3}
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="함께 이야기 나누고 싶은 질문이나 소개를 적어주세요."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] resize-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => setShowNewRoomModal(false)}
+                className="px-4 py-2 rounded-lg text-sm border border-[#DFD5C7] text-[#5C4E41] hover:bg-[#EFE9E1]"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg text-sm bg-[#6B4F3A] text-white font-semibold hover:bg-[#573F2E]"
+              >
+                책방 열기
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
