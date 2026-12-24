@@ -70,6 +70,41 @@ const INITIAL_ROOMS = [
   },
 ];
 
+const URL_REGEX = /(https?:\/\/[^\s<]+)/g;
+
+function renderTextWithLinks(text, isMine) {
+  if (!text) return null;
+  const parts = text.split(URL_REGEX);
+
+  return parts.map((part, idx) => {
+    if (/^https?:\/\/[^\s<]+$/.test(part)) {
+      const match = part.match(/^(.*?)([.,!?)]*)$/);
+      const cleanUrl = match?.[1] || part;
+      const trailing = match?.[2] || '';
+
+      return (
+        <React.Fragment key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`underline underline-offset-2 break-all ${
+              isMine
+                ? 'text-[#F6E7D7] hover:text-white'
+                : 'text-[#5A3E28] hover:text-[#2E2620]'
+            }`}
+          >
+            {cleanUrl}
+          </a>
+          {trailing}
+        </React.Fragment>
+      );
+    }
+
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 function formatTime(value) {
   if (!value) {
     return new Date().toLocaleTimeString('ko-KR', {
@@ -781,7 +816,11 @@ export default function App() {
                             />
                           </a>
                         )}
-                        {msg.text && <p className="whitespace-pre-wrap">{msg.text}</p>}
+                        {msg.text && (
+                          <p className="whitespace-pre-wrap break-words">
+                            {renderTextWithLinks(msg.text, isMine)}
+                          </p>
+                        )}
                       </div>
                       <span className="text-[11px] text-[#9A8A78] shrink-0">
                         {msg.time}
@@ -848,7 +887,7 @@ export default function App() {
                   placeholder={
                     selectedRoom.isArchived
                       ? '보관된 책방에서는 메시지를 보낼 수 없습니다.'
-                      : '책에 대한 생각이나 사진과 함께 감상을 나눠보세요...'
+                      : '책에 대한 생각, 링크, 사진과 함께 감상을 나눠보세요...'
                   }
                   className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] disabled:bg-[#EFE9E1] disabled:text-[#8C7A68]"
                 />
