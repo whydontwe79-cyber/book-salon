@@ -12,8 +12,10 @@ import {
   MessageSquare,
   Lock,
   Trash2,
+  Image,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
+import { uploadChatImage } from './utils/uploadChatImage';
 
 const INITIAL_ROOMS = [
   {
@@ -29,12 +31,14 @@ const INITIAL_ROOMS = [
         id: 'm1',
         sender: '서연',
         text: '이번 모임 책 데미안 다시 읽는데 어릴 때랑 느낌이 완전히 다르네요.',
+        imageUrl: null,
         time: '오후 8:12',
       },
       {
         id: 'm2',
         sender: '민지',
         text: '맞아요! 크로머 이야기 부분에서 싱클레어의 심리가 너무 생생하게 다가왔어요.',
+        imageUrl: null,
         time: '오후 8:15',
       },
     ],
@@ -52,12 +56,14 @@ const INITIAL_ROOMS = [
         id: 'm3',
         sender: '지훈',
         text: '후반부 반전이 정말 충격적이었어요. 과학적 사실과 믿음에 대해 오래 생각하게 되네요.',
+        imageUrl: null,
         time: '오후 9:04',
       },
       {
         id: 'm4',
         sender: '서연',
         text: '좋은 대화 감사했습니다! 이 방은 오늘로 보관해 둘게요.',
+        imageUrl: null,
         time: '오후 9:40',
       },
     ],
@@ -98,6 +104,7 @@ function mapMessageRow(row) {
     roomId: row.room_id,
     sender: row.sender,
     text: row.content ?? row.text ?? '',
+    imageUrl: row.image_url || null,
     time: row.time_label || formatTime(row.created_at),
     createdAt: row.created_at || '',
   };
@@ -122,6 +129,8 @@ export default function App() {
   const [selectedRoomId, setSelectedRoomId] = useState(() => INITIAL_ROOMS[0].id);
   const [searchQuery, setSearchQuery] = useState('');
   const [messageInput, setMessageInput] = useState('');
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
   const [isLoading, setIsLoading] = useState(Boolean(supabase));
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -137,6 +146,24 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const clearSelectedFile = useCallback(() => {
+    setSelectedFile(null);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   // 로컬 백업 저장
   useEffect(() => {
@@ -180,6 +207,7 @@ export default function App() {
               room_id: room.id,
               sender: msg.sender,
               content: msg.text,
+              image_url: msg.imageUrl || null,
               time_label: msg.time,
             });
           }
@@ -302,6 +330,26 @@ export default function App() {
     setShowNicknameModal(false);
   };
 
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('이미지 파일만 올릴 수 있습니다.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('이미지는 5MB 이하로 올려 주세요.');
+      e.target.value = '';
+      return;
+    }
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  };
+
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     if (!newTitle.trim() || isSubmitting) return;
@@ -326,6 +374,7 @@ export default function App() {
           id: welcomeId,
           sender: '안내',
           text: welcomeText,
+          imageUrl: null,
           time: timeLabel,
         },
       ],
@@ -348,6 +397,7 @@ export default function App() {
           room_id: newRoom.id,
           sender: '안내',
           content: welcomeText,
+          image_url: null,
           time_label: timeLabel,
         });
         if (msgError) throw msgError;
@@ -374,27 +424,42 @@ export default function App() {
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (!messageInput.trim() || !selectedRoom || selectedRoom.isArchived || isSubmitting) {
+    if (
+      (!messageInput.trim() && !selectedFile) ||
+      !selectedRoom ||
+      selectedRoom.isArchived ||
+      isSubmitting
+    ) {
       return;
     }
 
     setIsSubmitting(true);
     const trimmedText = messageInput.trim();
     const timeLabel = formatTime();
-    const newMessage = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sender: nickname || '익명',
-      text: trimmedText,
-      time: timeLabel,
-    };
+    const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const senderName = nickname || '익명';
 
     try {
+      let imageUrl = null;
+      if (selectedFile) {
+        imageUrl = await uploadChatImage(selectedFile, selectedRoom.id);
+      }
+
+      const newMessage = {
+        id: messageId,
+        sender: senderName,
+        text: trimmedText,
+        imageUrl,
+        time: timeLabel,
+      };
+
       if (supabase) {
         const { error } = await supabase.from('salon_messages').insert({
           id: newMessage.id,
           room_id: selectedRoom.id,
           sender: newMessage.sender,
           content: newMessage.text,
+          image_url: newMessage.imageUrl,
           time_label: newMessage.time,
         });
         if (error) throw error;
@@ -408,9 +473,10 @@ export default function App() {
         })
       );
       setMessageInput('');
+      clearSelectedFile();
     } catch (err) {
       console.error('메시지 전송 실패:', err);
-      alert('메시지 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+      alert(err?.message || '메시지 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.');
     } finally {
       setIsSubmitting(false);
     }
@@ -694,13 +760,28 @@ export default function App() {
                       }`}
                     >
                       <div
-                        className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                        className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed space-y-2 ${
                           isMine
                             ? 'bg-[#6B4F3A] text-white rounded-tr-sm'
                             : 'bg-[#EFE9E1] text-[#2E2620] rounded-tl-sm'
                         }`}
                       >
-                        {msg.text}
+                        {msg.imageUrl && (
+                          <a
+                            href={msg.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block overflow-hidden rounded-xl"
+                          >
+                            <img
+                              src={msg.imageUrl}
+                              alt="채팅 첨부 사진"
+                              className="max-h-72 w-auto max-w-full object-cover rounded-xl"
+                              loading="lazy"
+                            />
+                          </a>
+                        )}
+                        {msg.text && <p className="whitespace-pre-wrap">{msg.text}</p>}
                       </div>
                       <span className="text-[11px] text-[#9A8A78] shrink-0">
                         {msg.time}
@@ -715,9 +796,50 @@ export default function App() {
             {/* 메시지 입력창 */}
             <form
               onSubmit={handleSendMessage}
-              className="p-4 border-t border-[#E5DBD0] bg-[#FAF7F2]"
+              className="p-4 border-t border-[#E5DBD0] bg-[#FAF7F2] space-y-2.5"
             >
+              {previewUrl && (
+                <div className="flex items-center gap-3 px-3 py-2 rounded-xl bg-[#EFE9E1] border border-[#DFD5C7] w-fit">
+                  <img
+                    src={previewUrl}
+                    alt="첨부 미리보기"
+                    className="w-14 h-14 rounded-lg object-cover"
+                  />
+                  <div className="text-xs">
+                    <p className="font-semibold text-[#2E2620] max-w-44 truncate">
+                      {selectedFile?.name}
+                    </p>
+                    <p className="text-[#7B6B5B]">전송 시 함께 올라갑니다</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearSelectedFile}
+                    className="p-1 rounded-full hover:bg-[#DFD5C7] text-[#5C4E41]"
+                    title="사진 선택 취소"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  disabled={selectedRoom.isArchived || isSubmitting}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={selectedRoom.isArchived || isSubmitting}
+                  className="p-2.5 rounded-xl border border-[#DFD5C7] bg-white text-[#5C4E41] hover:bg-[#EFE9E1] disabled:opacity-40 transition"
+                  title="사진 첨부"
+                >
+                  <Image className="w-4 h-4" />
+                </button>
                 <input
                   type="text"
                   value={messageInput}
@@ -726,16 +848,19 @@ export default function App() {
                   placeholder={
                     selectedRoom.isArchived
                       ? '보관된 책방에서는 메시지를 보낼 수 없습니다.'
-                      : '책에 대한 생각이나 인상 깊은 구절을 나눠보세요...'
+                      : '책에 대한 생각이나 사진과 함께 감상을 나눠보세요...'
                   }
                   className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-[#DFD5C7] bg-white focus:outline-none focus:border-[#6B4F3A] disabled:bg-[#EFE9E1] disabled:text-[#8C7A68]"
                 />
                 <button
                   type="submit"
                   disabled={
-                    selectedRoom.isArchived || !messageInput.trim() || isSubmitting
+                    selectedRoom.isArchived ||
+                    (!messageInput.trim() && !selectedFile) ||
+                    isSubmitting
                   }
                   className="p-2.5 rounded-xl bg-[#6B4F3A] text-white hover:bg-[#573F2E] disabled:opacity-40 transition"
+                  title={isSubmitting ? '전송 중...' : '전송'}
                 >
                   <Send className="w-4 h-4" />
                 </button>
